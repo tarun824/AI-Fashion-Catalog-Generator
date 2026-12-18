@@ -13,6 +13,69 @@ This is a full-stack application that processes fashion garment images using AI 
 
 ---
 
+## Product Vision & Goals
+
+> Added 2026-12-18. The "Project Overview" above describes where the project started. This section is the current direction. Where the two disagree, this section wins.
+
+### The problem
+
+Fashion shopkeepers receive new stock almost every day. Photographing, describing, pricing and listing each item on several marketplaces by hand is slow and error-prone, so most of it never gets listed online.
+
+### The goal
+
+**Photo in, listed everywhere, stock kept in sync.**
+
+1. The shopkeeper takes a photo of a garment on their phone.
+2. They enter a quantity and a price (e.g. "100 sarees"). Nothing else should be required.
+3. The app writes the listing (title, description, colors, attributes).
+4. The app pushes the listing to every connected channel.
+5. The app keeps stock in sync: a sale on one channel reduces the count on all the others.
+
+Design rule: every extra field or step the shopkeeper must fill in is a defect. Photo, quantity, price, done.
+
+### Rollout phases
+
+1. **Phase 1 (now): single business.** Built for our own use. Each connection uses that business's own credentials (Amazon private app / self-authorization, Flipkart self-access app, Shopify custom app token). This is the officially supported path for one seller using their own account.
+2. **Phase 2: multiple vendors.** Open to other shopkeepers. This needs OAuth "Connect" flows and partner or developer approval per platform (see "Marketplace connection model" below).
+
+Phase 1 work must not block Phase 2. In particular: connections and credentials must belong to a specific vendor rather than being global, and no credentials may live in server environment variables.
+
+### Marketplace connection model
+
+How each channel connects, and what Phase 2 requires. Based on each platform's public documentation as of 2026-12-18; re-verify before building.
+
+| Channel | Phase 1 (own account) | Phase 2 (other vendors) |
+| --- | --- | --- |
+| Amazon | Private app, self-authorization. Limited to 10 self-authorizations. | Public app with OAuth (Login with Amazon). Needs app review. |
+| Flipkart | Self-access app (App ID / Secret). | Third-party app with the authorization-code flow. Flipkart forbids sharing self-access credentials with third parties; doing so risks seller account deactivation. |
+| Shopify | Custom app Admin API token. Shopify no longer allows creating new admin-created custom apps. | OAuth authorization-code grant (public app). |
+| Shiprocket | API user (email and password, exchanged for a token of roughly 10 days). | Same, one API user per vendor. |
+| Meesho | No self-serve API. Manual upload of an export sheet in the Supplier Panel. | Partner-gated access, requested from Meesho. Unconfirmed. |
+
+Even large aggregators (e.g. Unicommerce) do not push brand-new listings to Meesho. Plan for an export sheet matching Meesho's bulk-upload template.
+
+### Current status (from code review on 2026-12-18; nothing below has been tested against a live marketplace)
+
+- **Image to listing text, batch upload, Excel export:** implemented. This is the original core.
+- **Amazon, Flipkart:** substantial code (auth, mapper, publish, orders, inventory) with mapper tests. Some branches unfinished. Not tested live.
+- **Shopify:** fetch orders and confirm shipment only. No publish, inventory or price.
+- **Shiprocket:** implemented in `services/shiprocketService.js`, but uses one server-wide login from environment variables, not per-vendor credentials.
+- **Meesho:** placeholder. `publishProduct` always throws `UNSUPPORTED`, yet `capabilities.publishProducts` is `true`. It should be `false`.
+- **Cross-channel inventory sync:** push routes exist per provider; the "one sale reduces stock everywhere" behavior has not been verified.
+- **Multi-vendor isolation:** orders are scoped by `createdBy`. Customers, inventory and `Integration` records are not.
+- **Tests:** only the integrations layer has tests (docs validator, API call logging, Amazon and Flipkart mappers). None cover orders, shipping, routes or the upload pipeline.
+
+### Priorities, in order
+
+1. Make the base solid: fix the owner-scoping gaps, Meesho capability flag, and orphaned (ownerless) imported orders; add route-level tests for orders and shipping.
+2. Prove one real end-to-end push (Flipkart or Amazon) with our own seller account.
+3. Build a Meesho export sheet.
+4. Implement and verify cross-channel inventory sync.
+5. Make connections per-vendor (move Shiprocket credentials into encrypted per-connection storage).
+6. Phase 2: OAuth connect flows and partner applications.
+
+---
+
 ## User Context & Principles
 
 ### Target Users
