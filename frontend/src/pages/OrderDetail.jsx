@@ -10,7 +10,6 @@ import OrderStatusBadge from "../components/OrderStatusBadge";
 import ShippingWizard from "../components/ShippingWizard";
 import ShippingTracking from "../components/ShippingTracking";
 import ShippingConfirmModal from "../components/ShippingConfirmModal";
-import OneClickShip from "../components/OneClickShip";
 import MarketplaceOrderPanel from "../components/integrations/MarketplaceOrderPanel";
 import OrderApiHistory from "../components/integrations/OrderApiHistory";
 import { format } from "date-fns";
@@ -39,6 +38,9 @@ export default function OrderDetail() {
   const [newPaymentStatus, setNewPaymentStatus] = useState("");
   const [paidAmount, setPaidAmount] = useState("");
   const [transactionId, setTransactionId] = useState("");
+
+  const pickupScheduledValue =
+    order?.shipping?.pickupScheduledDate || order?.shipping?.pickupScheduledAt;
 
   useEffect(() => {
     loadOrder();
@@ -192,14 +194,14 @@ export default function OrderDetail() {
           {order.status !== "cancelled" && order.status !== "delivered" && (
             <>
               {order.marketplace?.fulfillmentType !== "MARKETPLACE" && (
-              <button
-                onClick={() => setShowShippingConfirm(true)}
-                disabled={order.status === "pending"}
-                className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <Package className="w-4 h-4" />
-                Ship with Options
-              </button>
+                <button
+                  onClick={() => setShowShippingConfirm(true)}
+                  disabled={order.status === "pending"}
+                  className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Package className="w-4 h-4" />
+                  Ship with Options
+                </button>
               )}
               <button
                 onClick={handleCancelOrder}
@@ -264,7 +266,7 @@ export default function OrderDetail() {
                   width: `${
                     order.shipping?.deliveredAt
                       ? "100%"
-                      : order.shipping?.pickupScheduledAt
+                      : pickupScheduledValue
                         ? "75%"
                         : order.shipping?.awbCode
                           ? "50%"
@@ -311,8 +313,7 @@ export default function OrderDetail() {
               {
                 label: "Courier Assigned",
                 completed: order.shipping?.awbCode,
-                current:
-                  order.shipping?.awbCode && !order.shipping?.pickupScheduledAt,
+                current: order.shipping?.awbCode && !pickupScheduledValue,
                 icon: "🚚",
                 proof: order.shipping?.awbCode
                   ? `AWB: ${order.shipping.awbCode}`
@@ -321,13 +322,11 @@ export default function OrderDetail() {
               },
               {
                 label: "Pickup Scheduled",
-                completed: order.shipping?.pickupScheduledAt,
-                current:
-                  order.shipping?.pickupScheduledAt &&
-                  !order.shipping?.deliveredAt,
+                completed: !!pickupScheduledValue,
+                current: pickupScheduledValue && !order.shipping?.deliveredAt,
                 icon: "📅",
-                proof: order.shipping?.pickupScheduledAt
-                  ? `Pickup: ${new Date(order.shipping.pickupScheduledAt).toLocaleDateString()}`
+                proof: pickupScheduledValue
+                  ? `Pickup: ${new Date(pickupScheduledValue).toLocaleDateString()}`
                   : null,
                 errorStage: "schedule_pickup",
               },

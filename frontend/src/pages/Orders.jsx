@@ -561,7 +561,8 @@ export default function Orders() {
                             <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800">
                               🎉 Delivered
                             </span>
-                          ) : order.shipping?.pickupScheduledAt ? (
+                          ) : order.shipping?.pickupScheduledDate ||
+                            order.shipping?.pickupScheduledAt ? (
                             <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
                               📅 Pickup Scheduled
                             </span>
@@ -607,7 +608,8 @@ export default function Orders() {
                         >
                           View
                         </Link>
-                        {order.marketplace?.fulfillmentType === "MARKETPLACE" && (
+                        {order.marketplace?.fulfillmentType ===
+                          "MARKETPLACE" && (
                           <span className="text-gray-500 dark:text-gray-400">
                             Marketplace ships
                           </span>

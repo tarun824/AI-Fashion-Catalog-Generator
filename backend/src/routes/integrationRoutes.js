@@ -12,7 +12,10 @@ import integrationService from "../services/integrationService.js";
 import registry from "../integrations/core/registry.js";
 import { getProviderDocs } from "../integrations/core/docsLoader.js";
 import { toErrorResponse } from "../integrations/core/errors.js";
-import { publishToChannel } from "../integrations/services/listingPublishService.js";
+import {
+  publishToChannel,
+  publishByPriority,
+} from "../integrations/services/listingPublishService.js";
 import { confirmShipmentToMarketplace } from "../integrations/services/fulfillmentSyncService.js";
 import {
   runWithApiContext,
@@ -89,21 +92,18 @@ router.post("/fetch-all", authMiddleware, (req, res) =>
  * POST /api/admin/integrations/orders/:orderId/confirm-shipment
  * Send the Shiprocket AWB + courier to the order's marketplace.
  */
-router.post(
-  "/orders/:orderId/confirm-shipment",
-  authMiddleware,
-  (req, res) =>
-    withApiContext(req, "confirmShipment", undefined, async (correlationId) => {
-      try {
-        const result = await confirmShipmentToMarketplace(
-          req.params.orderId,
-          ownerOf(req),
-        );
-        res.json({ success: true, correlationId, ...result });
-      } catch (error) {
-        sendError(res, error, "confirm-shipment", correlationId);
-      }
-    }),
+router.post("/orders/:orderId/confirm-shipment", authMiddleware, (req, res) =>
+  withApiContext(req, "confirmShipment", undefined, async (correlationId) => {
+    try {
+      const result = await confirmShipmentToMarketplace(
+        req.params.orderId,
+        ownerOf(req),
+      );
+      res.json({ success: true, correlationId, ...result });
+    } catch (error) {
+      sendError(res, error, "confirm-shipment", correlationId);
+    }
+  }),
 );
 
 /**
@@ -165,7 +165,9 @@ router.get("/:id/docs", authMiddleware, async (req, res) => {
   try {
     const docs = await getProviderDocs(req.params.id);
     if (!docs) {
-      console.warn(`[Integration:docs] 404 providerId=${req.params.id} reason=no valid docs`);
+      console.warn(
+        `[Integration:docs] 404 providerId=${req.params.id} reason=no valid docs`,
+      );
       return res.status(404).json({
         success: false,
         error: "No guide available for this integration yet",
@@ -231,9 +233,12 @@ router.post("/:id/test", authMiddleware, (req, res) =>
         data: result.data,
       });
     } catch (error) {
-      if (registry.get(id)) return sendError(res, error, `test ${id}`, correlationId);
+      if (registry.get(id))
+        return sendError(res, error, `test ${id}`, correlationId);
       console.error("Error testing integration:", error);
-      res.status(500).json({ success: false, correlationId, error: error.message });
+      res
+        .status(500)
+        .json({ success: false, correlationId, error: error.message });
     }
   }),
 );
@@ -282,21 +287,67 @@ router.post("/:id/publish", authMiddleware, (req, res) =>
 );
 
 /**
+ * POST /api/admin/integrations/publish-fast
+ * Body: {
+ *   productIds: string[],
+ *   channels?: string[]                 // default: ["flipkart", "amazon", "meesho"]
+ *   dryRun?: boolean,
+ *   stopOnFirstSuccess?: boolean,       // default true
+ *   overridesByChannel?: { [channelId]: object }
+ * }
+ *
+ * Fast path for apparel flow: try preferred channels in priority order and
+ * stop per product once one channel accepts the listing.
+ */
+router.post("/publish-fast", authMiddleware, (req, res) =>
+  withApiContext(req, "publishFast", "multi", async (correlationId) => {
+    try {
+      const {
+        productIds,
+        channels,
+        dryRun,
+        stopOnFirstSuccess,
+        overridesByChannel,
+      } = req.body || {};
+
+      const out = await publishByPriority({
+        productIds,
+        channels,
+        dryRun: !!dryRun,
+        stopOnFirstSuccess:
+          stopOnFirstSuccess === undefined ? true : !!stopOnFirstSuccess,
+        ownerId: ownerOf(req),
+        overridesByChannel: overridesByChannel || {},
+      });
+
+      res.json({ success: true, correlationId, ...out });
+    } catch (error) {
+      sendError(res, error, "publish-fast", correlationId);
+    }
+  }),
+);
+
+/**
  * POST /api/admin/integrations/:id/inventory
  * Body: { externalSku | productId, quantity? }  (quantity defaults to summed variant stock for productId)
  */
 router.post("/:id/inventory", authMiddleware, (req, res) =>
-  withApiContext(req, "updateInventory", req.params.id, async (correlationId) => {
-    try {
-      const result = await integrationService.pushInventory(
-        req.params.id,
-        req.body || {},
-      );
-      res.json({ success: true, correlationId, result });
-    } catch (error) {
-      sendError(res, error, `inventory ${req.params.id}`, correlationId);
-    }
-  }),
+  withApiContext(
+    req,
+    "updateInventory",
+    req.params.id,
+    async (correlationId) => {
+      try {
+        const result = await integrationService.pushInventory(
+          req.params.id,
+          req.body || {},
+        );
+        res.json({ success: true, correlationId, result });
+      } catch (error) {
+        sendError(res, error, `inventory ${req.params.id}`, correlationId);
+      }
+    },
+  ),
 );
 
 /**

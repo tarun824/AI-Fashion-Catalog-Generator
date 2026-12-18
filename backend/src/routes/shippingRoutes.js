@@ -18,6 +18,11 @@ const router = express.Router();
 // All routes require authentication
 router.use(authMiddleware);
 
+const orderScope = (req, orderId) => ({
+  _id: orderId,
+  createdBy: req.admin.id,
+});
+
 /**
  * Route-level middleware: runs the rest of the request inside an API-call
  * logging context so every Shiprocket HTTP call is tied to this operation,
@@ -47,7 +52,7 @@ router.post("/create-order", apiCtx("createOrder"), async (req, res) => {
     const { orderId, pickupLocation } = req.body;
 
     // Get order from database
-    const order = await Order.findById(orderId).populate("customer");
+    const order = await Order.findOne(orderScope(req, orderId));
     if (!order) {
       return res.status(404).json({ error: "Order not found" });
     }
@@ -120,32 +125,36 @@ router.post("/create-order", apiCtx("createOrder"), async (req, res) => {
  * GET /api/admin/shipping/courier-rates/:orderId
  * Get available couriers and rates
  */
-router.get("/courier-rates/:orderId", apiCtx("courierRates"), async (req, res) => {
-  try {
-    const order = await Order.findById(req.params.orderId);
-    if (!order) {
-      return res.status(404).json({ error: "Order not found" });
-    }
+router.get(
+  "/courier-rates/:orderId",
+  apiCtx("courierRates"),
+  async (req, res) => {
+    try {
+      const order = await Order.findOne(orderScope(req, req.params.orderId));
+      if (!order) {
+        return res.status(404).json({ error: "Order not found" });
+      }
 
-    if (!order.shipping?.shiprocketOrderId) {
-      return res.status(400).json({
-        error: "Order not yet created in Shiprocket. Create order first.",
+      if (!order.shipping?.shiprocketOrderId) {
+        return res.status(400).json({
+          error: "Order not yet created in Shiprocket. Create order first.",
+        });
+      }
+
+      const couriers = await shiprocketService.getCourierRates(
+        order.shipping.shiprocketOrderId,
+      );
+
+      res.json({
+        success: true,
+        couriers,
       });
+    } catch (error) {
+      console.error("Error fetching courier rates:", error);
+      res.status(500).json({ error: error.message });
     }
-
-    const couriers = await shiprocketService.getCourierRates(
-      order.shipping.shiprocketOrderId,
-    );
-
-    res.json({
-      success: true,
-      couriers,
-    });
-  } catch (error) {
-    console.error("Error fetching courier rates:", error);
-    res.status(500).json({ error: error.message });
-  }
-});
+  },
+);
 
 /**
  * POST /api/admin/shipping/assign-courier
@@ -155,7 +164,7 @@ router.post("/assign-courier", apiCtx("assignCourier"), async (req, res) => {
   try {
     const { orderId, courierId } = req.body;
 
-    const order = await Order.findById(orderId);
+    const order = await Order.findOne(orderScope(req, orderId));
     if (!order) {
       return res.status(404).json({ error: "Order not found" });
     }
@@ -246,7 +255,7 @@ router.post("/generate-label", apiCtx("generateLabel"), async (req, res) => {
   try {
     const { orderId } = req.body;
 
-    const order = await Order.findById(orderId);
+    const order = await Order.findOne(orderScope(req, orderId));
     if (!order) {
       return res.status(404).json({ error: "Order not found" });
     }
@@ -291,7 +300,7 @@ router.post("/schedule-pickup", apiCtx("schedulePickup"), async (req, res) => {
   try {
     const { orderId, pickupDate } = req.body;
 
-    const order = await Order.findById(orderId);
+    const order = await Order.findOne(orderScope(req, orderId));
     if (!order) {
       return res.status(404).json({ error: "Order not found" });
     }
@@ -313,6 +322,8 @@ router.post("/schedule-pickup", apiCtx("schedulePickup"), async (req, res) => {
     order.shipping = {
       ...order.shipping,
       ...pickup,
+      pickupScheduledDate:
+        pickup.pickupScheduledDate || order.shipping.pickupScheduledDate,
       pickupScheduledAt: new Date(),
       lastError: null, // Clear error on success
     };
@@ -360,7 +371,7 @@ router.post("/schedule-pickup", apiCtx("schedulePickup"), async (req, res) => {
  */
 router.get("/track/:orderId", apiCtx("track"), async (req, res) => {
   try {
-    const order = await Order.findById(req.params.orderId);
+    const order = await Order.findOne(orderScope(req, req.params.orderId));
     if (!order) {
       return res.status(404).json({ error: "Order not found" });
     }
@@ -392,7 +403,7 @@ router.post("/cancel", apiCtx("cancel"), async (req, res) => {
   try {
     const { orderId } = req.body;
 
-    const order = await Order.findById(orderId);
+    const order = await Order.findOne(orderScope(req, orderId));
     if (!order) {
       return res.status(404).json({ error: "Order not found" });
     }
@@ -431,7 +442,7 @@ router.post("/one-click-ship", apiCtx("oneClickShip"), async (req, res) => {
   try {
     const { orderId, pickupLocation } = req.body;
 
-    const order = await Order.findById(orderId).populate("customer");
+    const order = await Order.findOne(orderScope(req, orderId));
     if (!order) {
       return res.status(404).json({ error: "Order not found" });
     }
@@ -493,6 +504,7 @@ router.post("/one-click-ship", apiCtx("oneClickShip"), async (req, res) => {
     order.shipping = {
       ...order.shipping,
       ...pickup,
+      pickupScheduledAt: new Date(),
     };
     order.status = "processing";
     await order.save();
@@ -533,7 +545,7 @@ router.post("/bulk-ship", apiCtx("bulkShip"), async (req, res) => {
     for (const orderId of orderIds) {
       updateApiContext({ context: { orderId: String(orderId) } });
       try {
-        const order = await Order.findById(orderId).populate("customer");
+        const order = await Order.findOne(orderScope(req, orderId));
         if (!order) {
           errors.push({ orderId, error: "Order not found" });
           continue;
@@ -553,7 +565,15 @@ router.post("/bulk-ship", apiCtx("bulkShip"), async (req, res) => {
         const couriers = await shiprocketService.getCourierRates(
           shipment.shiprocketOrderId,
         );
-        const selectedCourier = couriers[0];
+        if (!couriers.length) {
+          errors.push({
+            orderId,
+            error: "No couriers available for this location",
+          });
+          continue;
+        }
+        const selectedCourier =
+          couriers.find((courier) => courier.isRecommended) || couriers[0];
 
         const awbDetails = await shiprocketService.assignCourier(
           shipment.shipmentId,
@@ -567,6 +587,7 @@ router.post("/bulk-ship", apiCtx("bulkShip"), async (req, res) => {
         results.push({
           orderId: order._id,
           orderNumber: order.orderNumber,
+          shipmentId: shipment.shipmentId,
           awbCode: awbDetails.awbCode,
           courierName: awbDetails.courierName,
         });
@@ -576,13 +597,7 @@ router.post("/bulk-ship", apiCtx("bulkShip"), async (req, res) => {
     }
 
     // Generate labels for all shipped orders
-    const shipmentIds = results
-      .map(
-        (r) =>
-          results.find((order) => order._id.toString() === r.orderId)?.shipping
-            ?.shipmentId,
-      )
-      .filter(Boolean);
+    const shipmentIds = results.map((item) => item.shipmentId).filter(Boolean);
 
     let bulkLabelUrl = null;
     if (shipmentIds.length > 0) {

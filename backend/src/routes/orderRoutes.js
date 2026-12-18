@@ -11,6 +11,11 @@ const router = express.Router();
 // All routes require authentication
 router.use(authMiddleware);
 
+const ownerFilter = (req, extra = {}) => ({
+  createdBy: req.admin.id,
+  ...extra,
+});
+
 /**
  * GET /api/admin/orders
  * List orders with pagination and filters
@@ -34,7 +39,7 @@ router.get("/", async (req, res) => {
       limit: parseInt(req.query.limit) || 20,
     };
 
-    const result = await Order.searchOrders(filters);
+    const result = await Order.searchOrders(filters, req.admin.id);
 
     res.json({
       success: true,
@@ -61,7 +66,7 @@ router.get("/stats", async (req, res) => {
       dateTo: req.query.dateTo,
     };
 
-    const stats = await Order.getStats(filters);
+    const stats = await Order.getStats(filters, req.admin.id);
 
     res.json({
       success: true,
@@ -90,7 +95,7 @@ router.get("/:id", async (req, res) => {
       });
     }
 
-    const order = await Order.findById(req.params.id)
+    const order = await Order.findOne(ownerFilter(req, { _id: req.params.id }))
       .populate("createdBy", "name email")
       .populate("vendorId", "businessName email")
       .populate("items.productId", "sku name images");
@@ -282,7 +287,7 @@ router.post("/", async (req, res) => {
  */
 router.patch("/:id", async (req, res) => {
   try {
-    const order = await Order.findById(req.params.id);
+    const order = await Order.findOne(ownerFilter(req, { _id: req.params.id }));
 
     if (!order) {
       return res.status(404).json({
@@ -358,7 +363,7 @@ router.patch("/:id/status", async (req, res) => {
       });
     }
 
-    const order = await Order.findById(req.params.id);
+    const order = await Order.findOne(ownerFilter(req, { _id: req.params.id }));
 
     if (!order) {
       return res.status(404).json({
@@ -407,7 +412,7 @@ router.patch("/:id/payment", async (req, res) => {
       });
     }
 
-    const order = await Order.findById(req.params.id);
+    const order = await Order.findOne(ownerFilter(req, { _id: req.params.id }));
 
     if (!order) {
       return res.status(404).json({
@@ -479,7 +484,7 @@ router.post("/bulk-status", async (req, res) => {
     }
 
     // Update all orders
-    const orders = await Order.find({ _id: { $in: ids } });
+    const orders = await Order.find(ownerFilter(req, { _id: { $in: ids } }));
 
     for (const order of orders) {
       await order.updateStatus(status, note, req.admin.id);
@@ -504,7 +509,7 @@ router.post("/bulk-status", async (req, res) => {
  */
 router.delete("/:id", async (req, res) => {
   try {
-    const order = await Order.findById(req.params.id);
+    const order = await Order.findOne(ownerFilter(req, { _id: req.params.id }));
 
     if (!order) {
       return res.status(404).json({
@@ -547,7 +552,7 @@ router.delete("/:id", async (req, res) => {
  */
 router.get("/:id/invoice", async (req, res) => {
   try {
-    const order = await Order.findById(req.params.id)
+    const order = await Order.findOne(ownerFilter(req, { _id: req.params.id }))
       .populate("createdBy", "name email")
       .populate("vendorId", "businessName email");
 

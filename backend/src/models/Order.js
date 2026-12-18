@@ -533,8 +533,15 @@ orderSchema.pre("save", async function (next) {
 /**
  * Static method: Search orders with filters
  */
-orderSchema.statics.searchOrders = async function (filters = {}) {
+orderSchema.statics.searchOrders = async function (
+  filters = {},
+  ownerId = null,
+) {
   const query = {};
+
+  if (ownerId) {
+    query.createdBy = ownerId;
+  }
 
   // Text search (order number, customer name, phone)
   if (filters.search) {
@@ -632,8 +639,12 @@ orderSchema.statics.searchOrders = async function (filters = {}) {
 /**
  * Static method: Get order statistics
  */
-orderSchema.statics.getStats = async function (filters = {}) {
+orderSchema.statics.getStats = async function (filters = {}, ownerId = null) {
   const matchStage = {};
+
+  if (ownerId) {
+    matchStage.createdBy = ownerId;
+  }
 
   // Date range filter
   if (filters.dateFrom || filters.dateTo) {

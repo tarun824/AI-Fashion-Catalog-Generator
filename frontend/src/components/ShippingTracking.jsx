@@ -32,7 +32,7 @@ export default function ShippingTracking({ order, refreshTrigger = 0 }) {
     setError("");
     try {
       const response = await api.get(`/admin/shipping/track/${order._id}`);
-      setTracking(response.data.tracking);
+      setTracking(response.tracking);
     } catch (error) {
       setError("Unable to fetch tracking info");
       console.error("Tracking error:", error);
@@ -98,6 +98,13 @@ export default function ShippingTracking({ order, refreshTrigger = 0 }) {
     return "gray";
   };
 
+  const statusBgMap = {
+    green: "bg-green-100",
+    blue: "bg-blue-100",
+    purple: "bg-purple-100",
+    gray: "bg-gray-100",
+  };
+
   return (
     <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
       {/* Header */}
@@ -133,7 +140,7 @@ export default function ShippingTracking({ order, refreshTrigger = 0 }) {
         <div className="p-6 border-b border-gray-200">
           <div className="flex items-start gap-4">
             <div
-              className={`p-3 rounded-full bg-${getStatusColor(tracking.currentStatus)}-100`}
+              className={`p-3 rounded-full ${statusBgMap[getStatusColor(tracking.currentStatus)]}`}
             >
               {getStatusIcon(tracking.currentStatus)}
             </div>

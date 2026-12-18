@@ -23,12 +23,17 @@ const imageUrl = (gridFsId) => {
  * @returns {import("../core/schemas.js").NormalizedListing}
  */
 export function buildNormalizedListing(product, overrides = {}) {
-  const p = typeof product.toObject === "function" ? product.toObject() : product;
+  const p =
+    typeof product.toObject === "function" ? product.toObject() : product;
 
   let ids = [];
   if (Array.isArray(p.imageGallery) && p.imageGallery.length) {
     ids = [...p.imageGallery]
-      .sort((a, b) => (b.isPrimary ? 1 : 0) - (a.isPrimary ? 1 : 0) || (a.order ?? 0) - (b.order ?? 0))
+      .sort(
+        (a, b) =>
+          (b.isPrimary ? 1 : 0) - (a.isPrimary ? 1 : 0) ||
+          (a.order ?? 0) - (b.order ?? 0),
+      )
       .map((g) => g.gridFsId)
       .filter(Boolean);
   } else if (p.images?.original?.gridFsId) {
@@ -97,7 +102,10 @@ export async function publishToChannel({
   assertCapability(provider, "publishProducts");
 
   if (!Array.isArray(productIds) || productIds.length === 0) {
-    throw new ProviderError("VALIDATION", "productIds must be a non-empty array");
+    throw new ProviderError(
+      "VALIDATION",
+      "productIds must be a non-empty array",
+    );
   }
   const bad = productIds.filter((id) => !mongoose.Types.ObjectId.isValid(id));
   if (bad.length) {
@@ -116,8 +124,15 @@ export async function publishToChannel({
   const results = [];
   for (const id of productIds) {
     if (!found.has(String(id))) {
-      console.warn(`[Integration:${providerId}] publish skipped productId=${id} reason=not found`);
-      results.push({ productId: id, ok: false, status: "error", issues: ["Product not found"] });
+      console.warn(
+        `[Integration:${providerId}] publish skipped productId=${id} reason=not found`,
+      );
+      results.push({
+        productId: id,
+        ok: false,
+        status: "error",
+        issues: ["Product not found"],
+      });
     }
   }
 
@@ -127,7 +142,9 @@ export async function publishToChannel({
     updateApiContext({ context: { productId: pid, sku: product.sku } });
     try {
       const listing = buildNormalizedListing(product, perProduct);
-      const res = await provider.publishProduct(credentials, listing, { dryRun });
+      const res = await provider.publishProduct(credentials, listing, {
+        dryRun,
+      });
       const issues = res?.issues || [];
       results.push({
         productId: pid,
@@ -168,9 +185,13 @@ export async function publishToChannel({
           issues: [err.message],
           lastSyncedAt: new Date(),
         });
-        await product.save().catch((e) =>
-          console.warn(`[Integration:${providerId}] could not persist error listing productId=${pid} reason=${e.message}`),
-        );
+        await product
+          .save()
+          .catch((e) =>
+            console.warn(
+              `[Integration:${providerId}] could not persist error listing productId=${pid} reason=${e.message}`,
+            ),
+          );
       }
     }
   }
@@ -185,4 +206,118 @@ export async function publishToChannel({
   };
 }
 
-export default { buildNormalizedListing, publishToChannel };
+/**
+ * Publish products to channels in priority order.
+ *
+ * Intended fast path:
+ * - Run Flipkart first (often simpler for existing catalog-linked SKUs)
+ * - Fallback to Amazon for products that fail on Flipkart
+ * - Optionally stop per product after first success to reduce time/calls
+ *
+ * @param {{
+ *   productIds:string[],
+ *   channels?:string[],
+ *   dryRun?:boolean,
+ *   stopOnFirstSuccess?:boolean,
+ *   ownerId?:any,
+ *   overridesByChannel?:Record<string, any>
+ * }} params
+ */
+export async function publishByPriority({
+  productIds,
+  channels = ["flipkart", "amazon", "meesho"],
+  dryRun = false,
+  stopOnFirstSuccess = true,
+  ownerId,
+  overridesByChannel = {},
+}) {
+  if (!Array.isArray(productIds) || productIds.length === 0) {
+    throw new ProviderError(
+      "VALIDATION",
+      "productIds must be a non-empty array",
+    );
+  }
+
+  const queue = [
+    ...new Set(
+      (channels || []).map((c) => String(c || "").trim()).filter(Boolean),
+    ),
+  ];
+  if (!queue.length) {
+    throw new ProviderError(
+      "VALIDATION",
+      "channels must contain at least one provider id",
+    );
+  }
+
+  const winners = new Map(); // productId -> providerId
+  const channelRuns = [];
+  const startedAt = Date.now();
+
+  for (const providerId of queue) {
+    let currentProductIds = productIds;
+    if (!dryRun && stopOnFirstSuccess) {
+      currentProductIds = productIds.filter((id) => !winners.has(String(id)));
+      if (!currentProductIds.length) break;
+    }
+
+    try {
+      const out = await publishToChannel({
+        providerId,
+        productIds: currentProductIds,
+        dryRun,
+        ownerId,
+        overrides: overridesByChannel?.[providerId] || {},
+      });
+
+      if (!dryRun && stopOnFirstSuccess) {
+        for (const row of out.results || []) {
+          if (row?.ok && !winners.has(String(row.productId))) {
+            winners.set(String(row.productId), providerId);
+          }
+        }
+      }
+
+      channelRuns.push({
+        providerId,
+        ok: true,
+        ...out,
+      });
+    } catch (err) {
+      channelRuns.push({
+        providerId,
+        ok: false,
+        error: err.message,
+        errorType: err.type || "UPSTREAM_ERROR",
+        actionRequired: err.actionRequired,
+      });
+    }
+  }
+
+  const productSummary = productIds.map((id) => {
+    const sid = String(id);
+    const winner = winners.get(sid) || null;
+    return {
+      productId: sid,
+      publishedOn: winner,
+      published: !!winner,
+    };
+  });
+
+  const published = productSummary.filter((p) => p.published).length;
+  const unresolved = productSummary.length - published;
+
+  return {
+    dryRun,
+    channelsTried: queue,
+    stopOnFirstSuccess: !!stopOnFirstSuccess,
+    totalProducts: productIds.length,
+    published,
+    unresolved,
+    productSummary,
+    channelRuns,
+    durationMs: Date.now() - startedAt,
+  };
+}
+
+export default { buildNormalizedListing, publishToChannel, publishByPriority };

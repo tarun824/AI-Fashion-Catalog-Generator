@@ -23,6 +23,9 @@ import {
 dotenv.config();
 
 const PROVIDER = "shiprocket";
+const SHIPROCKET_VERBOSE_LOGS =
+  String(process.env.SHIPROCKET_VERBOSE_LOGS ?? "false").toLowerCase() ===
+  "true";
 
 /** Endpoint pattern -> operation name (first match wins). */
 const OPERATION_MAP = [
@@ -44,20 +47,37 @@ function deriveOperation(endpoint) {
   for (const [re, op] of OPERATION_MAP) {
     if (re.test(ep)) return op;
   }
-  console.warn(`[Shiprocket] no operation mapping for endpoint=${ep.split("?")[0]}`);
+  console.warn(
+    `[Shiprocket] no operation mapping for endpoint=${ep.split("?")[0]}`,
+  );
   return "request";
 }
 
 /** Fire-and-forget API call record. recordApiCall never throws; guard anyway. */
 function logApiCall(entry) {
   try {
-    recordApiCall({ provider: PROVIDER, direction: "outbound", attempt: 1, ...entry });
+    recordApiCall({
+      provider: PROVIDER,
+      direction: "outbound",
+      attempt: 1,
+      ...entry,
+    });
   } catch (e) {
-    console.warn(`[Shiprocket] api call log failed operation=${entry?.operation} reason=${e.message}`);
+    console.warn(
+      `[Shiprocket] api call log failed operation=${entry?.operation} reason=${e.message}`,
+    );
   }
 }
 
-function logFromError({ operation, method, url, headers, requestBody, startedAt, error }) {
+function logFromError({
+  operation,
+  method,
+  url,
+  headers,
+  requestBody,
+  startedAt,
+  error,
+}) {
   logApiCall({
     _id: newCallId(),
     operation,
@@ -235,18 +255,20 @@ class ShiprocketService {
       }
       callConfig = config;
 
-      // ========== DETAILED REQUEST LOGGING ==========
-      console.log("\n" + "=".repeat(80));
-      console.log(`🚀 SHIPROCKET API REQUEST`);
-      console.log("=".repeat(80));
-      console.log(`Method:   ${method}`);
-      console.log(`Endpoint: ${endpoint}`);
-      console.log(`Full URL: ${config.url}`);
-      if (data) {
-        console.log("\n📦 Request Payload:");
-        console.log(JSON.stringify(data, null, 2));
+      if (SHIPROCKET_VERBOSE_LOGS) {
+        // Optional verbose debug logging for local troubleshooting.
+        console.log("\n" + "=".repeat(80));
+        console.log(`🚀 SHIPROCKET API REQUEST`);
+        console.log("=".repeat(80));
+        console.log(`Method:   ${method}`);
+        console.log(`Endpoint: ${endpoint}`);
+        console.log(`Full URL: ${config.url}`);
+        if (data) {
+          console.log("\n📦 Request Payload:");
+          console.log(JSON.stringify(data, null, 2));
+        }
+        console.log("=".repeat(80) + "\n");
       }
-      console.log("=".repeat(80) + "\n");
 
       const response = await axios(config);
 
@@ -266,15 +288,16 @@ class ShiprocketService {
         startedAt: callStartedAt,
       });
 
-      // ========== DETAILED RESPONSE LOGGING ==========
-      console.log("\n" + "=".repeat(80));
-      console.log(`✅ SHIPROCKET API RESPONSE`);
-      console.log("=".repeat(80));
-      console.log(`Status:   ${response.status} ${response.statusText}`);
-      console.log(`Endpoint: ${endpoint}`);
-      console.log("\n📨 Response Data:");
-      console.log(JSON.stringify(response.data, null, 2));
-      console.log("=".repeat(80) + "\n");
+      if (SHIPROCKET_VERBOSE_LOGS) {
+        console.log("\n" + "=".repeat(80));
+        console.log(`✅ SHIPROCKET API RESPONSE`);
+        console.log("=".repeat(80));
+        console.log(`Status:   ${response.status} ${response.statusText}`);
+        console.log(`Endpoint: ${endpoint}`);
+        console.log("\n📨 Response Data:");
+        console.log(JSON.stringify(response.data, null, 2));
+        console.log("=".repeat(80) + "\n");
+      }
 
       // Record successful request (async, don't block)
       this.recordApiSuccess().catch((err) => {
@@ -293,29 +316,30 @@ class ShiprocketService {
         error,
       });
 
-      // ========== DETAILED ERROR LOGGING ==========
-      console.log("\n" + "=".repeat(80));
-      console.log(`❌ SHIPROCKET API ERROR`);
-      console.log("=".repeat(80));
-      console.log(`Method:   ${method}`);
-      console.log(`Endpoint: ${endpoint}`);
+      if (SHIPROCKET_VERBOSE_LOGS) {
+        console.log("\n" + "=".repeat(80));
+        console.log(`❌ SHIPROCKET API ERROR`);
+        console.log("=".repeat(80));
+        console.log(`Method:   ${method}`);
+        console.log(`Endpoint: ${endpoint}`);
 
-      if (error.response) {
-        // Request made, server responded with error status
-        console.log(
-          `Status:   ${error.response.status} ${error.response.statusText}`,
-        );
-        console.log("\n🔴 Error Response:");
-        console.log(JSON.stringify(error.response.data, null, 2));
-      } else if (error.request) {
-        // Request made but no response received
-        console.log(`Error:    No response received`);
-        console.log(error.message);
-      } else {
-        // Something else happened
-        console.log(`Error:    ${error.message}`);
+        if (error.response) {
+          // Request made, server responded with error status
+          console.log(
+            `Status:   ${error.response.status} ${error.response.statusText}`,
+          );
+          console.log("\n🔴 Error Response:");
+          console.log(JSON.stringify(error.response.data, null, 2));
+        } else if (error.request) {
+          // Request made but no response received
+          console.log(`Error:    No response received`);
+          console.log(error.message);
+        } else {
+          // Something else happened
+          console.log(`Error:    ${error.message}`);
+        }
+        console.log("=".repeat(80) + "\n");
       }
-      console.log("=".repeat(80) + "\n");
 
       // Record failed request (async, don't block)
       this.recordApiFailure(error.message).catch((err) => {
